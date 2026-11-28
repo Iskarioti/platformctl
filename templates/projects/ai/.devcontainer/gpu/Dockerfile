@@ -3,7 +3,7 @@
 # libraries they need, so no nvidia/cuda base image is required - only an
 # NVIDIA driver + the NVIDIA Container Toolkit on the HOST, and --gpus=all
 # (or the devcontainer.json hostRequirements below) at container start.
-FROM mcr.microsoft.com/devcontainers/python:3.13-bookworm
+FROM mcr.microsoft.com/devcontainers/python:3.15-bookworm
 USER root
 RUN pip install --no-cache-dir \
     fastapi uvicorn httpx pydantic-settings \
