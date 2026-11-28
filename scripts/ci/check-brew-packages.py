@@ -20,6 +20,7 @@ TARGET_FILES = [
     "platform/macos/bootstrap.sh",
     "platform/macos/install-security-tools.sh",
     "platform/macos/install-research-tools.sh",
+    "platform/macos/install-network-tools.sh",
 ]
 
 

@@ -4,3 +4,26 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # The platformctl package itself (its pyproject.toml deps) - this
+  # repo already has a proven real bug class around stale/renamed package
+  # references (Homebrew cask/formula drift, see CHANGELOG 3.30.0/3.31.0);
+  # Python dependency drift is the same class, just a different ecosystem.
+  - package-ecosystem: "pip"
+    directory: "/platformctl"
+    schedule:
+      interval: "weekly"
+
+  # Dockerfile FROM-image drift across every template and the one real lab
+  # that ships one. dev-service compose.yaml image tags are NOT covered
+  # here - they're parameterized via ${X_IMAGE}:${X_VERSION} env vars
+  # (development/services/*/versions.env), which Dependabot's docker
+  # ecosystem can't resolve since there's no literal tag in the compose
+  # file itself; that versioning stays a catalog-driven/manual concern.
+  - package-ecosystem: "docker"
+    directories:
+      - "/labs/ai/agent-mesh/app"
+      - "/templates/projects/*/.devcontainer"
+      - "/templates/projects/*/.devcontainer/gpu"
+    schedule:
+      interval: "weekly"

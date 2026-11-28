@@ -173,3 +173,44 @@ jobs:
       - name: make paper
         working-directory: /tmp/tpl-ci-test
         run: make paper
+
+  # Every other job here is ubuntu-only (this workflow's own top comment
+  # explains why: GitHub-hosted Windows runners have no WSL, and most of
+  # this repo's actual runtime behavior happens there). That's real and
+  # won't change - but it meant `validate.yml`'s Windows leg only ever
+  # checked that setup.ps1 PARSES (`dry-run`), never that its real,
+  # non-WSL-dependent command logic actually behaves correctly - every
+  # genuine PowerShell bug found in this repo's history (pwsh.exe vs pwsh,
+  # a stale `$LASTEXITCODE`, a missing explicit exit code) was caught by
+  # manual live testing, never by CI. Scoped honestly to what a WSL-less
+  # runner can actually exercise: native command behavior, not the
+  # WSL-forwarding paths (security/research/network/services/etc.), which
+  # are untestable here by construction, not a gap this job pretends to
+  # close.
+  behavioral-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: doctor runs real logic and exits cleanly with no WSL present
+        shell: pwsh
+        run: |
+          ./setup.ps1 doctor
+          if ($LASTEXITCODE -ne 0) {
+            throw "doctor should exit 0 even on a machine with no WSL at all (this runner has none)."
+          }
+
+      - name: validate runs real policy/catalog assertions, not just JSON syntax
+        shell: pwsh
+        run: ./setup.ps1 validate
+
+      - name: WSL-dependent commands fail with a clear, actionable error (no WSL on this runner)
+        shell: pwsh
+        run: |
+          $Output = & ./setup.ps1 network doctor 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0) {
+            throw "network doctor should fail outright on a machine with no WSL - it didn't."
+          }
+          if ($Output -notmatch "WSL is required") {
+            throw "Expected a clear 'WSL is required' error, got instead:`n$Output"
+          }

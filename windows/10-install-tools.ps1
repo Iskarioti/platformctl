@@ -28,6 +28,7 @@ $packages = @(
     @{ Name = "jq";                 Id = "jqlang.jq" },
     @{ Name = "7-Zip";              Id = "7zip.7zip" },
     @{ Name = "Wireshark";          Id = "WiresharkFoundation.Wireshark" },
+    @{ Name = "Nmap";               Id = "Insecure.Nmap" },
     @{ Name = "WireGuard";          Id = "WireGuard.WireGuard" },
     @{ Name = "Logi Options+";      Id = "Logitech.OptionsPlus" },
     @{ Name = "Microsoft Teams";    Id = "Microsoft.Teams" },

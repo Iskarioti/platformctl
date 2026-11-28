@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [switch]$NoRestartExplorer
+    [switch]$NoRestartExplorer,
+    [switch]$Check
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +44,44 @@ $SearchKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search"
 # perform an unauthorized operation" (confirmed live) - all three keys exist
 # by default on every real Windows install, so only create if genuinely
 # missing rather than force-creating unconditionally.
+# Real gap found 2026-11-11: once applied, nothing ever re-verified these
+# registry writes hadn't silently reverted (a Windows feature update, an
+# Intune policy refresh, or a manual change) - drift-check.sh/drift-check
+# covers dev-services vs. development/catalog.json, but desktop appearance
+# had no equivalent at all. -Check is a read-only first step: the core,
+# unconditional, always-applicable values below (not the Widgets-uninstall
+# or app-installed-conditional ones further down, which don't reduce to a
+# simple expected-value comparison) - surfaced in `workstation doctor`.
+if ($Check) {
+    $CoreExpectations = @(
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"; Name = "TaskbarSi"; Value = 0; Description = "Taskbar icon size (small)" },
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"; Name = "TaskbarAl"; Value = 1; Description = "Taskbar alignment (centered)" },
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"; Name = "DontUsePowerShellOnWinX"; Value = 0; Description = "Win+X menu uses PowerShell" },
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search"; Name = "SearchboxTaskbarMode"; Value = 0; Description = "Taskbar search box hidden" },
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"; Name = "AppsUseLightTheme"; Value = 0; Description = "Apps use dark theme" },
+        @{ Path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"; Name = "SystemUsesLightTheme"; Value = 0; Description = "System uses dark theme" },
+        @{ Path = "HKCU:\Software\Policies\Microsoft\Windows\Explorer"; Name = "HideRecommendedSection"; Value = 1; Description = "Start Menu Recommended section hidden" }
+    )
+    $Drifted = 0
+    foreach ($Expectation in $CoreExpectations) {
+        $Actual = (Get-ItemProperty -Path $Expectation.Path -Name $Expectation.Name -ErrorAction SilentlyContinue).($Expectation.Name)
+        if ($null -eq $Actual) {
+            Write-Host ("DRIFT  {0,-45} not set (expected {1})" -f $Expectation.Description, $Expectation.Value)
+            $Drifted++
+        } elseif ($Actual -ne $Expectation.Value) {
+            Write-Host ("DRIFT  {0,-45} is {1}, expected {2}" -f $Expectation.Description, $Actual, $Expectation.Value)
+            $Drifted++
+        } else {
+            Write-Host ("PASS   {0,-45} {1}" -f $Expectation.Description, $Actual)
+        }
+    }
+    if ($Drifted -gt 0) {
+        Write-Host "Run windows\43-configure-taskbar-appearance.ps1 (no -Check) to reapply."
+        exit 1
+    }
+    exit 0
+}
+
 if (-not (Test-Path $AdvancedKey)) { New-Item -Path $AdvancedKey -Force | Out-Null }
 if (-not (Test-Path $PersonalizeKey)) { New-Item -Path $PersonalizeKey -Force | Out-Null }
 if (-not (Test-Path $SearchKey)) { New-Item -Path $SearchKey -Force | Out-Null }

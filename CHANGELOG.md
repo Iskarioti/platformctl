@@ -1,5 +1,191 @@
 # Changelog
 
+## 3.33.0
+
+Andrew: "Make sure that when i open the wsl using the linux command it just
+takes me to ~ and not the current folder on the terminal." Launching
+`wsl`/`wsl.exe` from a Windows shell inherits that shell's current
+directory, translated to `/mnt/c/...` - fixed in the repo-managed
+`architect.bashrc`/`architect.zshrc` (not a manual edit, so it survives
+re-applies and reaches future machines): redirect to `$HOME` at shell
+startup, but only when `$PWD` actually starts under `/mnt/` - never fires
+for a deliberate `cd` into `/mnt/c` later in a session. Also reinforces
+this repo's own policy (development belongs on the WSL filesystem, not
+`/mnt/c`). Verified end to end: `cd`'d into platformctl's own Windows path
+in PowerShell, launched `wsl`, landed at `/home/andrewkariuki`.
+
+**Found and fixed along the way**: applying this change surfaced a real,
+independently pre-existing bug in `scripts/posix/apply.sh` - its final line
+(`[[ "$QUIET" -eq 0 ]] && echo "..."`) leaked that test's own exit status as
+the whole script's exit code whenever `--quiet` was passed, so `apply.sh
+--quiet` has always wrongly reported failure (exit 1) even on a fully
+successful run (confirmed via `bash -x`: every real step completes;
+`--quiet` only skips a cosmetic echo). No real call site in this repo
+passes `--quiet` (bootstrap.sh/workstation.sh never did), so this never
+caused a silent failure in practice - found only because manual testing
+exercised it directly. Fixed with a proper `if` block, which is exempt from
+this exact `set -e` interaction.
+
+Also, unrelated: this session included a deep live debugging detour -
+WSL's own DNS proxy (NAT mode's gateway at the vswitch IP) stopped
+responding, traced to Global Secure Access's tunnel now intercepting even
+NAT mode's DNS path (a step beyond the already-documented GSA/mirrored-mode
+conflict - see wsl_networking_gsa_conflict memory). Fixed durably via a
+static `systemd-resolved` drop-in (`/etc/systemd/resolved.conf.d/
+override.conf`, DNS=8.8.8.8 1.1.1.1) plus `generateResolvConf = false` in
+`/etc/wsl.conf`, rather than a one-off `/etc/resolv.conf` edit that WSL's
+own init immediately overwrote. Not a platformctl code change (this is
+live machine state, not tracked in the repo), but recorded in memory since
+it's a real, non-obvious fix worth not re-discovering next time.
+
+## 3.32.0
+
+Acted on a fresh "run through the setup and suggest advanced improvements"
+audit - verified against current files, not memory, and cross-checked each
+idea against the actual repo before building it (one, template-staleness
+tracking, turned out to already be fully implemented in both `workstation
+doctor` and `workstation project doctor` - skipped rather than duplicated).
+
+- **A third occurrence of the autoupgrade-skip bug, found live while
+  building the doctor check below**: `docker ps --filter containers running`
+  still used a hardcoded exclusion list (originally just dev-redis/
+  dev-redisinsight, fixed 2026-10-20) - it never accounted for
+  `k3d-platform-labs-*`/`ollama-local` joining this machine's always-on
+  baseline infrastructure since then (both `restart: unless-stopped`,
+  confirmed via `docker inspect`). 10 of the last 13 daily
+  `.state/upgrade-*.log` files never reached "upgrade completed" as a
+  result - the exact same regression, recurring, because a name allowlist
+  can never keep up. Fixed properly this time in both `upgrade.ps1`/
+  `upgrade.sh`: ask Docker's own `RestartPolicy` instead of maintaining a
+  list - self-healing going forward.
+- **`workstation doctor` gained 5 new standing checks**, all in both
+  `doctor.ps1` and `workstation.sh`'s POSIX fallback: upgrade skip-streak
+  (a tripwire for the regression above, since it's now happened twice),
+  DR-drill freshness, secrets rotation staleness (POSIX-only - reads
+  `~/.config/workstation/services/*.env` mtimes, not reachable from native
+  Windows), fleet awareness (which host/platform last ran `apply`, found a
+  real bug fixing this live: hostname ALONE collides between Windows and
+  its own WSL distro), and desktop-appearance registry drift (the first
+  read-only `-Check` mode for `43-configure-taskbar-appearance.ps1` -
+  `drift-check` already covered dev-services, nothing covered the registry
+  writes once applied).
+- **`behavioral-tests.yml` gained a `windows-latest` job** - scoped
+  honestly to what a WSL-less hosted runner can actually exercise (native
+  command behavior: `doctor`/`validate` exit cleanly, WSL-dependent
+  commands fail with a clear error) rather than overclaiming coverage of
+  WSL-forwarding paths that are untestable there by construction.
+  `doctor.ps1`/`workstation.sh doctor` now both `exit 0` explicitly rather
+  than falling through to whatever the last internal command happened to
+  set - needed to make that CI assertion meaningful rather than accidental.
+- `.state/upgrade-*.log` (56+ files, zero rotation since 2026-08-29) now
+  prunes anything older than 90 days, each run, on both platforms.
+- `workstation.json`'s own `"version"` had drifted to `3.8.5` while the
+  real version moved on to 3.31.0, unnoticed because nothing ever read it -
+  fixed, and `validate.ps1` now asserts it matches `VERSION` permanently.
+- `.github/dependabot.yml` gained `pip` (the `platformctl` package) and
+  `docker` (every template's Dockerfile + the one real lab that ships one,
+  via the `directories` glob key) ecosystems - previously only
+  `github-actions` was watched, despite stale/renamed package references
+  already being a proven real bug class here.
+- New `.github/workflows/release.yml`: tags + publishes a GitHub Release
+  (using the matching CHANGELOG.md section as the body) whenever `VERSION`
+  changes on `main` - CHANGELOG/VERSION bumps had always been hand-edited
+  and never once produced a discoverable release.
+
+## 3.31.0
+
+Andrew: "install networking tools like dig, wireshark etc that would allow a
+network engineer and a network security engineer use this setup as their
+daily work environment." Wireshark/WireGuard (GUI apps) were already
+installed on all 3 platforms - the real gap was the CLI diagnostic/capture
+toolkit. Added `workstation network`, mirroring `security`/`research`'s
+existing architecture exactly:
+
+- `platform/linux/install-network-tools.sh` / `platform/macos/
+  install-network-tools.sh`: dig/host/nslookup (`dnsutils`/`bind-utils`/
+  `bind`), traceroute, mtr, nmap, tcpdump, tshark (Wireshark's CLI/capture-
+  engine sibling - the GUI install doesn't include it), nc, iperf3, whois,
+  snmpwalk (`net-snmp`), ipcalc. Every package name verified against the
+  real apt-cache/formulae.brew.sh catalog before writing the list (3.30.0's
+  `bingpaper` lesson, applied going forward rather than just fixed once) -
+  several tools were already present in this WSL instance, so their actual
+  `--version` output was checked live, not assumed.
+- `windows/10-install-tools.ps1`: added native `nmap` (winget
+  `Insecure.Nmap`) - pairs with the Npcap driver Wireshark's installer
+  already provides, for engineers working directly in Windows/PowerShell
+  rather than WSL.
+- `workstation network doctor|install`, wired through `setup.ps1`,
+  `scripts/posix/workstation.sh`, both bootstrap.sh entry points, and both
+  doctor implementations (`scripts/common/doctor.ps1`'s native-Windows path
+  and `workstation.sh`'s own POSIX fallback) - verified end to end,
+  including the real Windows-to-WSL dispatch path.
+- `scripts/ci/check-brew-packages.py` now also covers the new macOS file,
+  so a future renamed/pulled network-tool cask/formula gets caught the same
+  way 3.30.0's fix now catches everything else.
+- New `docs/network-tools.md`; referenced from README.md and
+  docs/getting-started.md's quick-reference table.
+
+**Also found and fixed, incidentally, while building this**: `workstation
+security doctor`/`research doctor`'s own MISS messages have always told the
+user to run `workstation security install` / `workstation research
+install` - commands that never actually existed (confirmed live: both fell
+through to "Unknown action"). Implemented `install` for real on both
+(re-runs the platform's install script) rather than just fixing the
+message, and gave `network` the same command from the start instead of
+shipping the identical gap a third time.
+
+**One more**, found while running `workstation update`/`upgrade` to apply
+all of the above: `scripts/posix/upgrade.sh`'s macOS "packages" scope keeps
+its own independent copy of the Homebrew cask list (to check which casks
+are actually installed before upgrading them) rather than sourcing
+`bootstrap.sh`'s - so 3.30.0's `bingpaper`->`bing-wallpaper` fix and
+`wireguard`'s removal never propagated here. Harmless in practice (a wrong
+cask name just never matched `brew list --cask`, so it was silently never
+upgraded - not a crash), but meant Bing Wallpaper was never actually
+reachable through this upgrade path on macOS. Fixed to match.
+
+## 3.30.0
+
+CI had gone 3 weeks un-reviewed (`make improvements and updates` prompted a
+fresh audit rather than trusting the last self-report). Found it was NOT
+healthy: `validate`'s "Dry-run setup engine" still failed on macOS/Linux,
+`macos-brew-packages` newly failed, and EVERY `behavioral-tests` template
+matrix job ("Scaffold <template>") failed - three separate real bugs, all
+root-caused against actual GitHub Actions job/step results, not assumed.
+
+- **`setup.ps1`/`scripts/ci/dry-run.ps1`: the 2026-10-20 "fix" was incomplete.**
+  Both were changed from a bare `&`-invocation to `pwsh.exe -File`, which
+  only resolves on Windows - there is no file literally named `pwsh.exe` on
+  ubuntu-latest/macos-latest, only `pwsh`. `setup.ps1`'s `Invoke-RepoScript`
+  (which launches `dry-run.ps1` as a subprocess) hit this first, so
+  `dry-run.ps1`'s own identical bug never even got reached in testing.
+  Fixed both to bare `pwsh` - matching `scripts/posix/workstation.sh`'s
+  already-correct convention - and verified for real inside a Linux `pwsh`
+  container (not just reasoned about), running the exact
+  `./setup.ps1 dry-run` CI command.
+- **`platform/macos/bootstrap.sh` referenced two Homebrew packages that
+  don't resolve**: `bingpaper` was never a real cask name (fixed to the
+  real `bing-wallpaper`, confirmed via Homebrew's catalog API); `wireguard`
+  has no Homebrew cask at all, by Apple's own entitlement rules for Packet
+  Tunnel Network Extensions - only Mac App Store builds qualify, confirmed
+  against community docs. Removed it from the brew install list (it could
+  never resolve) and added a one-line manual-install note instead of
+  silently failing `macos-brew-packages` forever.
+- **`scripts/posix/project-init.sh` was failing its own CI scaffold test for
+  every single template** (react-app, terraform, infra, research-paper, and
+  all 8 python-matrix templates) - not a per-template bug. It always runs
+  `project-check.sh` right after scaffolding; under `set -e`, that script's
+  correct "project must live under an approved project root" failure (true
+  by construction whenever `--root` points outside `policy/development.json`,
+  which `behavioral-tests.yml` does on purpose via `--root /tmp` to sandbox
+  the test) was aborting `project-init.sh` itself before the template's own
+  build/test verification step ever ran. `--root` is already an explicit,
+  conscious override of the default `$HOME/src/$AREA` convention, so the
+  policy check still prints for visibility but no longer fails the command
+  when `--root` was given; the default (no `--root`) path is still a hard
+  failure, unchanged. Verified by reproducing the exact CI command locally
+  for every template category - all now exit 0.
+
 ## 3.29.1
 
 Andrew reported VS Code's integrated terminal (bash/zsh) rendering a

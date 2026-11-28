@@ -22,10 +22,10 @@ case "$CMD" in
       command -v "$x" >/dev/null 2>&1 && echo "PASS $x" || echo "MISS $x"
     done
     echo
-    echo "Security/research toolchain (workstation security|research doctor for detail):"
+    echo "Security/research/network toolchains (workstation security|research|network doctor for detail):"
     export PATH="$HOME/.local/bin:$PATH"
-    for x in semgrep gitleaks trufflehog trivy grype syft cosign conftest checkov pdflatex biber latexmk pandoc quarto pixi; do
-      command -v "$x" >/dev/null 2>&1 && echo "PASS $x" || echo "MISS $x (run: workstation security|research install)"
+    for x in semgrep gitleaks trufflehog trivy grype syft cosign conftest checkov pdflatex biber latexmk pandoc quarto pixi dig traceroute mtr nmap tcpdump tshark nc iperf3 whois snmpwalk ipcalc; do
+      command -v "$x" >/dev/null 2>&1 && echo "PASS $x" || echo "MISS $x (run: workstation security|research|network install)"
     done
     echo
     echo "Cross-domain status (the single view a fully-fledged workstation needs -"
@@ -43,6 +43,66 @@ print(f"{state}  security scan      {age_days}d ago against '{scan['target']}', 
 PY
     else
       echo "WARN  security scan      never run - workstation security scan ."
+    fi
+
+    # Upgrade skip-streak: this exact regression (a container-presence check
+    # silently neutering autoupgrade for weeks, unnoticed) has happened
+    # twice now (2026-10-20, 2026-11-11) - a standing tripwire, not just a
+    # one-off fix. Mirrors scripts/common/doctor.ps1's identical check.
+    skip_streak=0
+    checked=0
+    while IFS= read -r log; do
+      [[ -z "$log" ]] && continue
+      checked=$((checked + 1))
+      if grep -q "upgrade completed" "$log" 2>/dev/null; then
+        break
+      fi
+      skip_streak=$((skip_streak + 1))
+    done < <(ls -1 "$ROOT"/.state/upgrade-*.log 2>/dev/null | sort -r | head -10)
+    if [[ "$checked" -gt 0 ]]; then
+      upgrade_state="PASS"; [[ "$skip_streak" -ge 5 ]] && upgrade_state="WARN"
+      printf '%-5s %-18s %s consecutive run(s) with no completion (of last %s checked)\n' \
+        "$upgrade_state" "upgrade history" "$skip_streak" "$checked"
+    fi
+
+    # DR drill freshness - same staleness idiom as the security scan above.
+    latest_drill="$(ls -1 "$ROOT"/.state/dr-drill-*.log 2>/dev/null | sort -r | head -1)"
+    if [[ -n "$latest_drill" ]] && [[ "$latest_drill" =~ dr-drill-([0-9]{4}-[0-9]{2}-[0-9]{2})\.log ]]; then
+      drill_date="${BASH_REMATCH[1]}"
+      drill_age_days=$(( ($(date -u +%s) - $(date -u -d "$drill_date" +%s 2>/dev/null || date -u -jf "%Y-%m-%d" "$drill_date" +%s)) / 86400 ))
+      drill_state="PASS"; [[ "$drill_age_days" -gt 30 ]] && drill_state="WARN"
+      printf '%-5s %-18s %sd ago - workstation dr-drill\n' "$drill_state" "dr drill" "$drill_age_days"
+    else
+      echo "WARN  dr drill           never run - workstation dr-drill"
+    fi
+
+    # Secrets rotation staleness - POSIX-only: dev-service secrets live
+    # under $HOME/.config/workstation/services, which native Windows can't
+    # resolve (a different filesystem namespace than this repo's own
+    # .state/ - see docs/secrets-rotation.md), so this has no doctor.ps1
+    # equivalent by design. File mtime is the rotation/creation timestamp -
+    # generate_secret_file (services.sh) never touches a file that already
+    # exists, and rotate_secret renames the old one aside before writing a
+    # fresh one, so mtime always reflects "since last rotation or creation".
+    secrets_dir="${PLATFORM_SERVICES_SECRET_ROOT:-$HOME/.config/workstation/services}"
+    if [[ -d "$secrets_dir" ]]; then
+      stalest_days=0
+      stalest_name=""
+      for f in "$secrets_dir"/*.env; do
+        [[ -e "$f" ]] || continue
+        mtime_epoch="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)"
+        [[ -z "$mtime_epoch" ]] && continue
+        age_days=$(( ($(date -u +%s) - mtime_epoch) / 86400 ))
+        if [[ "$age_days" -gt "$stalest_days" ]]; then
+          stalest_days="$age_days"
+          stalest_name="$(basename "$f" .env)"
+        fi
+      done
+      if [[ -n "$stalest_name" ]]; then
+        secrets_state="PASS"; [[ "$stalest_days" -gt 180 ]] && secrets_state="WARN"
+        printf '%-5s %-18s oldest is %s, %sd since created/rotated (workstation services rotate <service>)\n' \
+          "$secrets_state" "secrets" "$stalest_name" "$stalest_days"
+      fi
     fi
 
     disk_free_pct="$(df -k "$ROOT" 2>/dev/null | awk 'NR==2 {gsub("%","",$5); print 100-$5}')"
@@ -107,12 +167,28 @@ if total > 0:
     print(f"{state}  templates          {outdated}/{total} project(s) on an outdated template version")
 PY
     fi
+
+    # Fleet awareness - see scripts/posix/apply.sh's comment for why.
+    for f in "$ROOT"/.state/last-apply-*.json; do
+      [[ -e "$f" ]] || continue
+      python3 - "$f" <<'PY'
+import json, sys
+info = json.load(open(sys.argv[1]))
+print(f"INFO  fleet              {info['hostname']} ({info['platform']}) applied "
+      f"v{info['version']} at {info['appliedAtUtc']}")
+PY
+    done
+
+    # doctor is informational-only - same reasoning as scripts/common/
+    # doctor.ps1's matching explicit exit, added alongside it.
+    exit 0
     ;;
   enforce) exec "$ROOT/scripts/posix/enforce.sh" "$@" ;;
   project) exec "$ROOT/scripts/posix/project.sh" "$@" ;;
   services) exec "$ROOT/scripts/posix/services.sh" "$@" ;;
   security) exec "$ROOT/scripts/posix/security.sh" "$@" ;;
   research) exec "$ROOT/scripts/posix/research.sh" "$@" ;;
+  network) exec "$ROOT/scripts/posix/network.sh" "$@" ;;
   catalog) exec "$ROOT/scripts/posix/catalog.sh" "$@" ;;
   models) exec "$ROOT/scripts/posix/models.sh" "$@" ;;
   lab) exec "$ROOT/scripts/posix/labs.sh" "$@" ;;
@@ -252,6 +328,7 @@ Quality & security:
   security sbom [path] [out]          CycloneDX SBOM via syft
   security doctor                     verify security toolchain installed
   research doctor                     verify research (LaTeX/pandoc/quarto/pixi) toolchain
+  network doctor                      verify network toolchain (dig/mtr/nmap/tcpdump/tshark/...)
   catalog stats                        which templates/services actually get used
   catalog costs                        illustrative cloud-cost sizing for what's running now
 

@@ -26,21 +26,25 @@ foreach ($Tool in @("git","gh","code","oh-my-posh","zoxide","fzf","jq","devconta
     }
 }
 
-# Security/research tools install into ~/.local/bin on WSL/Linux/macOS only
-# (Windows dispatches "workstation security/research" into WSL rather than
-# installing anything natively - see docs/security-scanning.md and
-# docs/research-computing.md) - only check them here, not on native Windows,
-# to avoid a misleading MISS for tools that were never meant to exist there.
+# Security/research/network tools install into ~/.local/bin or the distro's
+# own package manager on WSL/Linux/macOS only (Windows dispatches
+# "workstation security/research/network" into WSL rather than installing
+# anything natively - see docs/security-scanning.md, docs/research-
+# computing.md and docs/network-tools.md) - only check them here, not on
+# native Windows, to avoid a misleading MISS for tools that were never meant
+# to exist there. (Windows still gets Wireshark/nmap natively via winget,
+# per windows/10-install-tools.ps1 - that's a separate, deliberate GUI/
+# convenience install, not what this doctor check is verifying.)
 if ($env:OS -ne "Windows_NT") {
     $env:PATH = "$HOME/.local/bin:$env:PATH"
     Write-Host ""
-    Write-Host "Security/research toolchain (workstation security/research doctor for detail):"
-    foreach ($Tool in @("semgrep","gitleaks","trufflehog","trivy","grype","syft","cosign","conftest","checkov","pdflatex","biber","latexmk","pandoc","quarto","pixi")) {
+    Write-Host "Security/research/network toolchains (workstation security|research|network doctor for detail):"
+    foreach ($Tool in @("semgrep","gitleaks","trufflehog","trivy","grype","syft","cosign","conftest","checkov","pdflatex","biber","latexmk","pandoc","quarto","pixi","dig","traceroute","mtr","nmap","tcpdump","tshark","nc","iperf3","whois","snmpwalk","ipcalc")) {
         $Cmd = Get-Command $Tool -ErrorAction SilentlyContinue
         if ($Cmd) {
             Write-Host ("PASS  {0,-12} {1}" -f $Tool, $Cmd.Source)
         } else {
-            Write-Host ("MISS  {0,-12} run: workstation security|research install (or re-run bootstrap)" -f $Tool)
+            Write-Host ("MISS  {0,-12} run: workstation security|research|network install (or re-run bootstrap)" -f $Tool)
         }
     }
 }
@@ -128,6 +132,61 @@ if (Test-Path $ScanState) {
         -f $State, "security scan", $AgeDays, $Scan.target, $Scan.findingsCount)
 } else {
     Write-Host ("{0}  {1,-18} never run - workstation security scan ." -f "WARN", "security scan")
+}
+
+# --- Upgrade skip-streak: this exact regression (a container-presence check
+# silently neutering autoupgrade for weeks/months, unnoticed because nothing
+# ever surfaced it) has now happened TWICE - 2026-10-20 (dev-redis/
+# dev-redisinsight) and 2026-11-11 (k3d-platform-labs-*/ollama-local, found
+# live: 10 of the last 13 daily logs never reached "upgrade completed").
+# Both were fixed at the root cause, but a regression class that has
+# recurred twice deserves a standing tripwire, not just a one-off fix.
+$UpgradeLogs = Get-ChildItem -Path (Join-Path $Root ".state") -Filter "upgrade-*.log" -ErrorAction SilentlyContinue |
+    Sort-Object Name -Descending | Select-Object -First 10
+if ($UpgradeLogs.Count -gt 0) {
+    $SkipStreak = 0
+    $Checked = 0
+    foreach ($LogFile in $UpgradeLogs) {
+        $Checked++
+        $Content = Get-Content -LiteralPath $LogFile.FullName -Raw -ErrorAction SilentlyContinue
+        if ($Content -and $Content -match "upgrade completed") { break }
+        $SkipStreak++
+    }
+    $UpgradeState = if ($SkipStreak -ge 5) { "WARN" } else { "PASS" }
+    Write-Host ("{0}  {1,-18} {2} consecutive run(s) with no completion (of last {3} checked)" `
+        -f $UpgradeState, "upgrade history", $SkipStreak, $Checked)
+}
+
+# --- DR drill freshness - same staleness idiom as the security scan above.
+# `.state/dr-drill-YYYY-MM-DD.log` has existed since 2026-09-12 with exactly
+# one entry ever - this just gives that fact a visible home in doctor
+# instead of requiring someone to remember to go look in .state/ by hand.
+$DrDrillLogs = Get-ChildItem -Path (Join-Path $Root ".state") -Filter "dr-drill-*.log" -ErrorAction SilentlyContinue |
+    Sort-Object Name -Descending
+if ($DrDrillLogs.Count -gt 0) {
+    if ($DrDrillLogs[0].Name -match 'dr-drill-(\d{4}-\d{2}-\d{2})\.log') {
+        $DrillDate = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd", $null)
+        $DrillAgeDays = [math]::Floor(((Get-Date) - $DrillDate).TotalDays)
+        $DrillState = if ($DrillAgeDays -le 30) { "PASS" } else { "WARN" }
+        Write-Host ("{0}  {1,-18} {2}d ago - workstation dr-drill" -f $DrillState, "dr drill", $DrillAgeDays)
+    }
+} else {
+    Write-Host ("{0}  {1,-18} never run - workstation dr-drill" -f "WARN", "dr drill")
+}
+
+# --- Desktop appearance registry drift (Windows-only - no registry on
+# Linux/macOS to drift; see windows\43-configure-taskbar-appearance.ps1
+# -Check for the per-key breakdown this summarizes). ---
+if ($env:OS -eq "Windows_NT") {
+    $AppearanceScript = Join-Path $Root "windows\43-configure-taskbar-appearance.ps1"
+    if (Test-Path -LiteralPath $AppearanceScript) {
+        & pwsh -NoLogo -NoProfile -File $AppearanceScript -Check *> $null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host ("{0}  {1,-18} matches expected values - 43-configure-taskbar-appearance.ps1 -Check" -f "PASS", "appearance")
+        } else {
+            Write-Host ("{0}  {1,-18} drifted from expected values - 43-configure-taskbar-appearance.ps1 -Check" -f "WARN", "appearance")
+        }
+    }
 }
 
 # --- Capacity ---
@@ -232,5 +291,23 @@ if ((Test-Path $TemplateCatalogPath) -and (Test-Path $PolicyPath)) {
     }
 }
 
+# --- Fleet awareness: every host that has ever applied this repo's config,
+# and when - see scripts/windows/apply.ps1's comment for why this exists.
+$LastApplyFiles = Get-ChildItem -Path (Join-Path $Root ".state") -Filter "last-apply-*.json" -ErrorAction SilentlyContinue
+if ($LastApplyFiles.Count -gt 0) {
+    foreach ($ApplyFile in ($LastApplyFiles | Sort-Object Name)) {
+        $ApplyInfo = Get-Content -LiteralPath $ApplyFile.FullName -Raw | ConvertFrom-Json
+        Write-Host ("INFO  {0,-18} {1} ({2}) applied v{3} at {4}" `
+            -f "fleet", $ApplyInfo.hostname, $ApplyInfo.platform, $ApplyInfo.version, $ApplyInfo.appliedAtUtc)
+    }
+}
+
 Write-Host ""
 git -C $Root status --short
+
+# doctor is informational-only - it should never fail the calling process
+# based on some incidental internal command's exit code (previously this
+# just fell through to whatever `git status` happened to set $LASTEXITCODE
+# to - reliable in practice, but not a deliberate contract). Explicit now,
+# so a future CI job asserting "doctor exits 0" is testing something real.
+exit 0

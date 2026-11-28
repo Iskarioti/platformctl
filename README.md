@@ -66,6 +66,7 @@ workstation lab up redis-cluster --runtime docker
 workstation security scan .               # Semgrep/Gitleaks/TruffleHog/Trivy/Checkov
 workstation security sbom .                # CycloneDX SBOM via Syft
 workstation research doctor               # LaTeX/Pandoc/Quarto/pixi toolchain check
+workstation network doctor                # dig/mtr/nmap/tcpdump/tshark/iperf3/... toolchain check
 workstation catalog stats                 # which templates/services actually get used
 workstation catalog costs                 # illustrative cloud-cost sizing for what's running now
 
@@ -159,6 +160,7 @@ By subsystem:
 - `docs/labs.md` - pre-production architecture validation
 - `docs/security-scanning.md` - DevSecOps toolchain (`workstation security`)
 - `docs/research-computing.md` - research toolchain (`workstation research`)
+- `docs/network-tools.md` - network engineering/security toolchain (`workstation network`)
 - `docs/ai-workstation.md` - the full AI/ML lifecycle
 - `docs/editors.md` - Neovim/Vim profile system
 - `docs/shell-experience.md` - prompt/shell/terminal configuration

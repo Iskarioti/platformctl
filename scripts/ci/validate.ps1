@@ -27,6 +27,17 @@ Get-ChildItem $Root -Recurse -File -Filter *.json | ForEach-Object {
 }
 
 $Config = Get-Content (Join-Path $Root "workstation.json") -Raw | ConvertFrom-Json
+
+# workstation.json's own "version" field was found live, 2026-11-11, stuck
+# at "3.8.5" while the repo's real version (VERSION, CHANGELOG.md) had moved
+# on to 3.31.0 - nothing ever read it, so nothing ever noticed. Exactly the
+# class of silent drift this repo's whole philosophy exists to catch; a
+# permanent guard is cheaper than trusting every future bump to remember it.
+$RepoVersion = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
+if ($Config.version -ne $RepoVersion) {
+    throw "workstation.json's version ($($Config.version)) does not match VERSION ($RepoVersion) - update workstation.json."
+}
+
 if ($Config.copyStrategy -ne "cp") { throw "copyStrategy must remain cp." }
 if ($Config.fonts.editor.family -ne "JetBrains Mono") { throw "Editor font must be JetBrains Mono." }
 if ($Config.fonts.terminal.family -ne "JetBrainsMono Nerd Font Mono") { throw "Terminal font invariant failed." }

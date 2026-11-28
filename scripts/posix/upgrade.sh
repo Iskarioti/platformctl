@@ -6,6 +6,11 @@ STATE_DIR="$ROOT/.state"
 mkdir -p "$STATE_DIR"
 LOG="$STATE_DIR/upgrade-$(date +%Y-%m-%d).log"
 
+# Retention: same reasoning as scripts/common/upgrade.ps1 - 56+ of these had
+# piled up with zero rotation since 2026-08-29. Prune anything older than
+# 90 days, once per run.
+find "$STATE_DIR" -maxdepth 1 -name "upgrade-*.log" -mtime +90 -delete 2>/dev/null || true
+
 log() {
   local line
   line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
@@ -61,15 +66,24 @@ if [[ "$UNATTENDED" -eq 1 ]]; then
 
   SKIP_IF_RUNNING="$(jq -r '.autoUpdate.skipIfContainersRunning // false' "$ROOT/workstation.json")"
   if [[ "$SKIP_IF_RUNNING" == "true" ]] && command -v docker >/dev/null 2>&1; then
-    # Same fix as scripts/common/upgrade.ps1 (2026-10-20): dev-redis/
-    # dev-redisinsight are the default `workstation services autostart`
-    # services and run 24/7 by this repo's own design, so a blanket
-    # "any container running = skip" check was always true once that
-    # feature actually worked - confirmed via a month of real upgrade logs
-    # on the Windows side, nearly all skips citing exactly these two names.
-    RUNNING="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -vE '^(dev-redis|dev-redisinsight)$' || true)"
+    # Same fix as scripts/common/upgrade.ps1 - see its 2026-11-11 comment
+    # for the full story. A hardcoded name list (originally just dev-redis/
+    # dev-redisinsight) goes stale the moment more always-on infrastructure
+    # joins the machine (k3d-platform-labs-*, ollama-local, both
+    # `restart: unless-stopped`, were silently blocking every run by
+    # 2026-11-11). Ask Docker itself instead: a persistent restart policy
+    # (unless-stopped/always) means deliberate baseline infra, not ad-hoc
+    # active work - self-healing, no list to maintain.
+    RUNNING=""
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      policy="$(docker inspect "$name" --format '{{.HostConfig.RestartPolicy.Name}}' 2>/dev/null || true)"
+      if [[ "$policy" != "unless-stopped" && "$policy" != "always" ]]; then
+        RUNNING+="$name "
+      fi
+    done < <(docker ps --format '{{.Names}}' 2>/dev/null)
     if [[ -n "$RUNNING" ]]; then
-      log "SKIP: containers currently running ($(echo "$RUNNING" | tr '\n' ' ')); not disturbing active work."
+      log "SKIP: containers currently running without a persistent restart policy ($RUNNING); not disturbing active work."
       exit 0
     fi
   fi
@@ -140,8 +154,16 @@ for item in "${SCOPE_ARG[@]}"; do
           # installed - same reasoning as the Linux EXTRA_PKGS check above,
           # check presence first rather than assume every cask this repo can
           # install is actually present on every machine.
+          # Real bug found 2026-11-11: this list duplicates bootstrap.sh's own
+          # cask list independently rather than sourcing it, so bootstrap.sh's
+          # bingpaper->bing-wallpaper fix (and wireguard's removal - no
+          # Homebrew cask exists for it at all, see CHANGELOG 3.30.0) never
+          # propagated here. Harmless in practice (a wrong name just silently
+          # never matched `brew list --cask`, so it was never upgraded - not a
+          # crash), but means Bing Wallpaper was never actually hitting this
+          # upgrade path. Fixed to match.
           EXTRA_CASKS=()
-          for cask in visual-studio-code librewolf alacritty bingpaper logi-options+ wireshark-app wireguard microsoft-teams microsoft-outlook; do
+          for cask in visual-studio-code librewolf alacritty bing-wallpaper logi-options+ wireshark-app microsoft-teams microsoft-outlook; do
             brew list --cask "$cask" >/dev/null 2>&1 && EXTRA_CASKS+=("$cask")
           done
           if [[ "${#EXTRA_CASKS[@]}" -gt 0 ]]; then

@@ -117,7 +117,25 @@ echo "Created governed project:"
 echo "  $DEST"
 if [[ -n "$DECLARED_SERVICES" ]]; then echo "Development services: $DECLARED_SERVICES"; fi
 echo
-"$ROOT/scripts/posix/project-check.sh" "$DEST"
+# Real bug found 2026-11-11: project-check.sh correctly fails "Project must
+# live under an approved project root" whenever --root points somewhere
+# policy/development.json doesn't list - which is true, by construction,
+# every time --root is used for anything other than coincidentally
+# reproducing the default $HOME/src/$AREA convention. Letting that exit
+# code propagate (set -e) was failing EVERY template's CI scaffold-and-
+# verify job (behavioral-tests.yml's --root /tmp sandbox, used precisely to
+# avoid touching any real project root) before the template's own build/
+# test ever ran - a governance check about project PLACEMENT, not template
+# CONTENT, was being read as a scaffold failure. --root is itself the
+# caller's explicit, conscious override of the default area convention; the
+# policy check still prints below for visibility, it just no longer aborts
+# project-init.sh when that override was given on purpose. The default
+# ($HOME/src/$AREA, no --root) path is untouched - still a hard failure.
+if [[ -n "$CUSTOM_ROOT" ]]; then
+  "$ROOT/scripts/posix/project-check.sh" "$DEST" || true
+else
+  "$ROOT/scripts/posix/project-check.sh" "$DEST"
+fi
 echo
 echo "Next:"
 echo "  cd \"$DEST\""

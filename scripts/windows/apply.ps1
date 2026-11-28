@@ -56,6 +56,24 @@ if ($TerminalTarget) {
     Copy-ManagedFile "windows-terminal\settings.json" $TerminalTarget
 }
 
+# Fleet-awareness groundwork: `rename-device` already enforces a LAP-/DSK-
+# naming convention anticipating more than one machine, but nothing
+# actually recorded which host last applied config, or when - no signal at
+# all if a second machine ever joins. Stamped per-hostname so multiple
+# machines never clobber each other's record - but real bug found live
+# immediately: hostname ALONE collides on every machine this repo targets,
+# since Windows and its own WSL distro report the identical hostname, and
+# both apply.ps1 and apply.sh write here. Filename includes platform too.
+$StateDir = Join-Path $Root ".state"
+New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
+$LastApplyPath = Join-Path $StateDir ("last-apply-{0}-windows.json" -f $env:COMPUTERNAME)
+@{
+    hostname     = $env:COMPUTERNAME
+    platform     = "Windows"
+    version      = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
+    appliedAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+} | ConvertTo-Json | Set-Content -LiteralPath $LastApplyPath -Encoding utf8
+
 if (-not $Quiet) {
     Write-Host "Windows configuration applied using Copy-Item only." -ForegroundColor Green
 }

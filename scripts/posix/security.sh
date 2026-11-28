@@ -14,11 +14,27 @@ export PATH="$HOME/.local/bin:$PATH"
 usage() {
   cat <<'USAGE'
 workstation security commands:
+  install               (re)install the security toolchain for this platform
   scan [path]           run the full scan suite against path (default: .)
                          semgrep, gitleaks, trufflehog, trivy fs, checkov
   sbom [path] [out]     generate a CycloneDX SBOM for path (default: ., stdout)
   doctor                verify every security tool is installed
 USAGE
+}
+
+# Real bug found 2026-11-11, while building the equivalent "workstation
+# network" toolchain: security_doctor's own MISS message has always told
+# the user to run "workstation security install" - a command that never
+# existed (no "install" case below, confirmed live: it fell through to
+# "Unknown security action"). Implemented for real rather than just fixing
+# the message, since re-running the platform install script directly is
+# exactly what a user hitting MISS actually wants.
+security_install() {
+  case "$(uname -s)" in
+    Linux)  "$ROOT/platform/linux/install-security-tools.sh" ;;
+    Darwin) "$ROOT/platform/macos/install-security-tools.sh" ;;
+    *) echo "ERROR: unsupported platform: $(uname -s)" >&2; exit 3 ;;
+  esac
 }
 
 need_tool() {
@@ -156,6 +172,7 @@ ACTION="${1:-help}"
 shift || true
 
 case "$ACTION" in
+  install) security_install ;;
   scan) security_scan "$@" ;;
   sbom) security_sbom "$@" ;;
   doctor) security_doctor ;;

@@ -24,7 +24,18 @@ function Invoke-RepoScript {
     }
 
     Write-Host "Running: $Path"
-    pwsh.exe -NoLogo -NoProfile -File $Full @Arguments
+    # Real bug found 2026-11-11, confirmed via GitHub Actions job logs: this
+    # literal "pwsh.exe" name only resolves on Windows. On ubuntu-latest and
+    # macos-latest there is no file named pwsh.exe at all - only "pwsh" (no
+    # extension) - so this threw CommandNotFoundException (terminating,
+    # since $ErrorActionPreference = "Stop") before the target script ever
+    # ran, for every command routed through Invoke-RepoScript, including
+    # "dry-run" - which is exactly why "Dry-run setup engine" kept failing
+    # on macOS/Linux CI even after scripts/ci/dry-run.ps1's own internal
+    # pwsh.exe call (same bug) was fixed - this call never let it get that
+    # far. scripts/posix/workstation.sh already uses bare "pwsh" correctly;
+    # this now matches that established, actually-cross-platform pattern.
+    pwsh -NoLogo -NoProfile -File $Full @Arguments
     exit $LASTEXITCODE
 }
 
@@ -140,6 +151,14 @@ switch ($Command.ToLowerInvariant()) {
             Invoke-RepoScript -Path "scripts\common\research.ps1" -Arguments $Rest
         } else {
             & bash (Join-Path $Root "scripts/posix/research.sh") @Rest
+            exit $LASTEXITCODE
+        }
+    }
+    "network" {
+        if ($IsWindows -or $env:OS -eq "Windows_NT") {
+            Invoke-RepoScript -Path "scripts\common\network.ps1" -Arguments $Rest
+        } else {
+            & bash (Join-Path $Root "scripts/posix/network.sh") @Rest
             exit $LASTEXITCODE
         }
     }
@@ -325,6 +344,7 @@ Quality & security:
   security sbom [path] [out]        CycloneDX SBOM via syft
   security doctor                   verify security toolchain installed
   research doctor                   verify research (LaTeX/pandoc/quarto/pixi) toolchain
+  network doctor                    verify network toolchain (dig/mtr/nmap/tcpdump/tshark/...)
   catalog stats                     which templates/services actually get used
   catalog costs                     illustrative cloud-cost sizing for what's running now
 

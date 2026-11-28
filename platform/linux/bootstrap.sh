@@ -55,6 +55,7 @@ fi
 # deliberately not faked via a Flatpak/Electron wrapper of the web app.
 "$ROOT/platform/linux/install-security-tools.sh" || true
 "$ROOT/platform/linux/install-research-tools.sh" || true
+"$ROOT/platform/linux/install-network-tools.sh" || true
 "$ROOT/scripts/posix/install-devcontainers-cli.sh" || true
 
 "$ROOT/scripts/posix/apply.sh"

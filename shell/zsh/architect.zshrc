@@ -1,6 +1,15 @@
 # Systems & Platform Architect - managed Zsh shell fragment.
 # Source this from ~/.zshrc after normal distro defaults.
 
+# Launching `wsl`/`wsl.exe` from a Windows shell inherits that shell's cwd,
+# translated to /mnt/c/... - fires only when that's actually what happened
+# (PWD starts under /mnt/ at shell-startup time), never for a deliberate cd
+# into /mnt/c later in the session. Also keeps new shells aligned with this
+# repo's own policy (development belongs on the WSL filesystem, not /mnt/c).
+case "$PWD" in
+  /mnt/*) cd "$HOME" ;;
+esac
+
 export PATH="$HOME/.local/bin:$PATH"
 export EDITOR="code --wait"
 export VISUAL="$EDITOR"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Same PATH caveat as scripts/posix/security.sh: invoked from Windows this
 # runs as a non-login `wsl.exe -- bash <script>`, which never sources
@@ -9,8 +10,20 @@ export PATH="$HOME/.local/bin:$PATH"
 usage() {
   cat <<'USAGE'
 workstation research commands:
+  install   (re)install the research computing toolchain for this platform
   doctor    verify the research computing toolchain is installed
 USAGE
+}
+
+# Real bug found 2026-11-11 (see scripts/posix/security.sh for the twin
+# fix): research_doctor's MISS message has always told the user to run
+# "workstation research install" - a command that never existed.
+research_install() {
+  case "$(uname -s)" in
+    Linux)  "$ROOT/platform/linux/install-research-tools.sh" ;;
+    Darwin) "$ROOT/platform/macos/install-research-tools.sh" ;;
+    *) echo "ERROR: unsupported platform: $(uname -s)" >&2; exit 3 ;;
+  esac
 }
 
 doctor_line() {
@@ -40,6 +53,7 @@ ACTION="${1:-help}"
 shift || true
 
 case "$ACTION" in
+  install) research_install ;;
   doctor) research_doctor ;;
   help|-h|--help) usage ;;
   *) echo "Unknown research action: $ACTION" >&2; usage >&2; exit 2 ;;

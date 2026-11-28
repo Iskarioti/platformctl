@@ -1,0 +1,58 @@
+name: release
+
+# CHANGELOG/VERSION bumps have always been hand-edited, and never once
+# produced a git tag or GitHub Release - every version increment is real
+# work (every CHANGELOG entry in this repo documents an actual root-caused
+# fix or feature), but none of it was ever discoverable as a release. This
+# closes that gap: trigger only on a real change to VERSION (not every push
+# to main), pull the matching CHANGELOG.md section as the release body, and
+# tag it - idempotent against accidental re-triggers (skips if the tag
+# already exists rather than failing the whole run).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - VERSION
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Extract version and matching CHANGELOG section
+        id: extract
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          # CHANGELOG.md's own convention: "## X.Y.Z" headings, most recent
+          # first - grab everything between this version's heading and the
+          # next "## " heading (or end of file).
+          awk -v ver="## $VERSION" '
+            $0 == ver { flag=1; next }
+            /^## / && flag { exit }
+            flag { print }
+          ' CHANGELOG.md > release-notes.md
+
+          if [[ ! -s release-notes.md ]]; then
+            echo "No CHANGELOG.md section found for ## $VERSION - refusing to publish a release with no notes." >&2
+            exit 1
+          fi
+
+      - name: Create tag + GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.extract.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists - skipping (idempotent re-trigger)."
+            exit 0
+          fi
+          gh release create "v$VERSION" \
+            --title "v$VERSION" \
+            --notes-file release-notes.md

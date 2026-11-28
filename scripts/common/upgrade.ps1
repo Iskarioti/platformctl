@@ -12,6 +12,14 @@ $StateDir = Join-Path $Root ".state"
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 $LogPath = Join-Path $StateDir ("upgrade-{0}.log" -f (Get-Date -Format "yyyy-MM-dd"))
 
+# Retention: 56+ of these had piled up with zero rotation, every single one
+# since 2026-08-29 - harmless in size, but it's exactly the kind of
+# unbounded local state this repo's autosync/autoupgrade logging elsewhere
+# already avoids. Prune anything older than 90 days, once per run.
+Get-ChildItem -Path $StateDir -Filter "upgrade-*.log" -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-90) } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+
 function Write-Log {
     param([string]$Message)
     $Line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-ddTHH:mm:ssK"), $Message
@@ -54,28 +62,40 @@ if ($Unattended) {
     }
 
     if ($Config.autoUpdate.skipIfContainersRunning) {
-        # Real bug found live, 2026-10-20: `dev-redis`/`dev-redisinsight` are
-        # the DEFAULT `workstation services autostart` services (see
-        # scripts/common/services-autostart-control.ps1) - by this repo's own
-        # design they run continuously, 24/7, surviving reboots. Once that
-        # feature actually works (it does, confirmed this session), this
-        # check's blanket "any container running at all = someone's doing
-        # active work, don't disturb it" was ALWAYS true from then on,
-        # because those two containers are never NOT running - silently
-        # neutering autoupgrade entirely. Confirmed from a month of real
-        # .state/upgrade-*.log history: every single run since roughly
-        # late September skipped, nearly all citing exactly these two
-        # container names as the reason. Excluding the specific baseline
-        # autostart containers restores the check's actual intent (skip for
-        # genuinely active, ad-hoc work - a lab, a dev container someone is
-        # using right now - not for a service this repo itself keeps
-        # permanently running).
-        $BaselineAutostartContainers = @("dev-redis", "dev-redisinsight")
+        # Original bug found live, 2026-10-20: a blanket "any container
+        # running at all = someone's doing active work" check was always
+        # true once `dev-redis`/`dev-redisinsight` autostart actually worked
+        # (they run 24/7 by design), silently neutering autoupgrade. Fixed
+        # then by naming those two containers as an exclusion list.
+        #
+        # SECOND real bug found 2026-11-11, same symptom: that hardcoded
+        # list went stale the moment more always-on baseline infrastructure
+        # joined the machine - `k3d-platform-labs-*` (the labs cluster) and
+        # `ollama-local` (the shared models runtime) are now ALSO
+        # `restart: unless-stopped`, always running, yet weren't in the
+        # list. Confirmed live: `docker inspect` on each shows
+        # `unless-stopped`, and 10 of the last 13 daily
+        # `.state/upgrade-*.log` files never reached "upgrade completed" -
+        # the exact same regression, recurring, because a name-based
+        # allowlist can never keep up with new baseline services added
+        # later. Fixed properly this time: ask Docker itself whether a
+        # running container has a persistent restart policy
+        # (`unless-stopped`/`always`) - that's precisely what distinguishes
+        # deliberate, permanent infrastructure from genuinely ad-hoc active
+        # work (a lab someone just spun up, a dev container mid-session),
+        # since this repo's own autostart convention always uses
+        # `unless-stopped` and a VS Code Dev Container never sets a restart
+        # policy at all. Self-healing going forward - no list to maintain.
         $Containers = & docker ps --format "{{.Names}}" 2>$null
-        $ActiveContainers = @($Containers | Where-Object { $BaselineAutostartContainers -notcontains $_ })
-        if ($LASTEXITCODE -eq 0 -and $ActiveContainers.Count -gt 0) {
-            Write-Log "SKIP: containers currently running ($($ActiveContainers -join ', ')); not disturbing active work."
-            exit 0
+        if ($LASTEXITCODE -eq 0) {
+            $ActiveContainers = @($Containers | Where-Object {
+                $Policy = (& docker inspect $_ --format "{{.HostConfig.RestartPolicy.Name}}" 2>$null)
+                $Policy -ne "unless-stopped" -and $Policy -ne "always"
+            })
+            if ($ActiveContainers.Count -gt 0) {
+                Write-Log "SKIP: containers currently running without a persistent restart policy ($($ActiveContainers -join ', ')); not disturbing active work."
+                exit 0
+            }
         }
     }
 }

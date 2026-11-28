@@ -72,6 +72,7 @@ none of them auto-start after bootstrap.
 | Run a local LLM | `workstation models up` then `workstation models pull gemma3:4b` |
 | Validate an architecture before production (Kubernetes, Redis Cluster, RAG pipeline, agent mesh, ...) | `workstation lab list`, then `workstation lab up <name>` |
 | Run a security scan (SAST/secrets/vulns/IaC) | `workstation security scan .` (or `workstation security doctor` to check the toolchain first) |
+| Diagnose/analyze a network (DNS, path, ports, packet capture) | `workstation network doctor` (dig/mtr/nmap/tcpdump/tshark/iperf3/whois/snmpwalk/ipcalc - see `docs/network-tools.md`) |
 | Write a LaTeX/Quarto paper | `workstation project init research-paper my-thesis --area labs` |
 | Do Python/notebook research | `workstation project init research-python my-analysis --area labs` |
 | See what's running, with health status | `workstation dashboard` (or `workstation dashboard enable` for an always-on background service) |

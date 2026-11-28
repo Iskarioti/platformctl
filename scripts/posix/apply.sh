@@ -67,4 +67,29 @@ case "$(uname -s)" in
     ;;
 esac
 
-[[ "$QUIET" -eq 0 ]] && echo "POSIX configuration applied using cp only."
+# Fleet-awareness groundwork - see scripts/windows/apply.ps1 for the full
+# rationale, including the real "hostname alone collides between Windows
+# and its own WSL distro" bug found live and fixed there too - filename
+# includes the platform for exactly that reason.
+mkdir -p "$ROOT/.state"
+HOST_NAME="$(hostname)"
+PLATFORM_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')"
+cat > "$ROOT/.state/last-apply-$HOST_NAME-$PLATFORM_TAG.json" <<JSON
+{
+  "hostname": "$HOST_NAME",
+  "platform": "$(uname -s)",
+  "version": "$(tr -d '[:space:]' < "$ROOT/VERSION")",
+  "appliedAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+JSON
+
+# Real bug found 2026-11-28: as the script's LAST statement, a bare
+# `test && echo` pattern leaks the test's own exit status as the whole
+# script's exit code when it's false - under `set -e` this didn't abort
+# early (confirmed: every real step above it still ran to completion every
+# time), but `apply.sh --quiet` has always wrongly reported failure (exit 1)
+# on every genuinely successful run. An `if` block is exempt from this -
+# its condition's exit status never leaks past the block.
+if [[ "$QUIET" -eq 0 ]]; then
+  echo "POSIX configuration applied using cp only."
+fi
